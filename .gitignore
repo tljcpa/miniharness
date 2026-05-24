@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info/
+.Python
+
+# Virtual env
+.venv/
+venv/
+
+# uv
+uv.lock
+
+# pytest / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Env / secrets
+.env
+.env.local
+*.key
+*.pem
+
+# Editor
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Experiment outputs
+experiments/runs/
+experiments/cache/
+*.traces.jsonl
+
+# Local data
+data/
+local/
