@@ -31,9 +31,9 @@ htmlcov/
 *.swp
 .DS_Store
 
-# Experiment outputs
-experiments/runs/
+# Experiment outputs — keep results_*.md and runs/*.json committed for reproducibility
 experiments/cache/
+experiments/runs/_*.json
 *.traces.jsonl
 
 # Local data
