@@ -45,12 +45,16 @@ def make_provider(provider_name: str, **kwargs: Any) -> Provider:
     key = provider_name.lower()
 
     if key == "mock":
+        # mock 不需要 key pool
+        kwargs.pop("extra_api_keys", None)
         # script 是 MockProvider 唯一必传字段；调用方若未提供，给空 list（永远走兜底）
         if "script" not in kwargs:
             kwargs["script"] = []
         return MockProvider(**kwargs)
 
     if key == "anthropic":
+        # AnthropicProvider v0.01 暂不支持 key pool，静默丢弃以保持调用方一致
+        kwargs.pop("extra_api_keys", None)
         return AnthropicProvider(**kwargs)
 
     if key in _OPENAI_COMPAT_BASE_URLS:

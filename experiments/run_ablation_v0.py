@@ -95,10 +95,12 @@ def run_one(
     quiet_console: Console,
     api_key: str,
     base_url: str,
+    extra_api_keys: list[str] | None = None,
 ) -> FormatResult:
     """跑一次 (deepseek-chat, fmt_name, TASK)。
 
     quiet_console: 一个 quiet=True 的 rich Console，吃掉 UI 输出。
+    extra_api_keys: 备用 key pool；遇到 rate limit/auth/timeout 时 provider 自动 cycle。
     """
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     trace_filename = f"{fmt_name}_{timestamp}.json"
@@ -107,14 +109,17 @@ def run_one(
     workdir = Path(tempfile.mkdtemp(prefix=f"miniharness-ablation-{fmt_name}-"))
     t0 = time.time()
 
+    provider_kwargs: dict[str, Any] = {
+        "model": MODEL,
+        "api_key": api_key,
+        "base_url": base_url,
+    }
+    if extra_api_keys:
+        provider_kwargs["extra_api_keys"] = extra_api_keys
+
     try:
         # 每次 run 构造干净的 provider + tools + agent
-        provider = make_provider(
-            PROVIDER_NAME,
-            model=MODEL,
-            api_key=api_key,
-            base_url=base_url,
-        )
+        provider = make_provider(PROVIDER_NAME, **provider_kwargs)
         registry = build_default_registry()
         fmt = get_format(fmt_name)
         ui = TerminalUI(console=quiet_console, verbose=False)
@@ -436,6 +441,7 @@ def main() -> int:
             quiet_console=quiet_console,
             api_key=creds.api_key,
             base_url=creds.base_url or "https://api.deepseek.com/v1",
+            extra_api_keys=creds.extra_api_keys,
         )
         if result.error and "provider_error" not in result.notes:
             # 抛了非 provider_error 异常的，原则上别盲目重试。但 API 限流也可能落到这里。

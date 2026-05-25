@@ -14,7 +14,13 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from openai import OpenAI
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    AuthenticationError,
+    OpenAI,
+    RateLimitError,
+)
 
 from miniharness.providers.base import (
     ChatResponse,
@@ -23,6 +29,18 @@ from miniharness.providers.base import (
     ToolCall,
     ToolDef,
     Usage,
+)
+
+# 这些错误"切 key 可能有救"：
+#   - RateLimit: 当前 key 限流，下一个 key 可能没限流
+#   - Auth: 当前 key 失效/被吊销，下一个 key 可能还活
+#   - Timeout/Connection: 偶发网络问题，换个 client 重连也许过
+# 5xx / 400 / 其它 API 错误不在这里——切 key 也救不了
+_ROTATABLE_ERRORS: tuple[type[Exception], ...] = (
+    RateLimitError,
+    AuthenticationError,
+    APITimeoutError,
+    APIConnectionError,
 )
 
 
@@ -111,7 +129,14 @@ def _normalize_stop_reason(
 
 
 class OpenAICompatProvider:
-    """OpenAI 兼容协议 Provider。鸭子类型实现 Provider Protocol。"""
+    """OpenAI 兼容协议 Provider。鸭子类型实现 Provider Protocol。
+
+    支持 key pool：
+        OpenAICompatProvider(api_key="primary", extra_api_keys=["backup1", "backup2"], ...)
+    chat() 遇到 RateLimit/Auth/Timeout/Connection 错误时自动 cycle 到下一个 key 重试，
+    最多尝试 len(pool) 次（每个 key 一次）。所有 key 都失败才抛最后一次的错误。
+    池子大小 1 时退化为单次尝试，行为完全等同于单 key 模式。
+    """
 
     def __init__(
         self,
@@ -119,11 +144,34 @@ class OpenAICompatProvider:
         base_url: str,
         model: str,
         name: str = "openai",
+        extra_api_keys: list[str] | None = None,
     ) -> None:
         self.name = name
         self.model = model
+        self._base_url = base_url
+        # pool 第一个是主 key，后面是备用
+        self._keys: list[str] = [api_key, *(extra_api_keys or [])]
+        self._cur_idx: int = 0
         # 直接用官方 SDK，base_url 让它指向任何兼容厂商
-        self.client = OpenAI(api_key=api_key, base_url=base_url)
+        self.client = OpenAI(api_key=self._keys[0], base_url=base_url)
+
+    @property
+    def pool_size(self) -> int:
+        """key pool 大小（含主 key）。"""
+        return len(self._keys)
+
+    @property
+    def current_key_index(self) -> int:
+        """当前正在用的 key 在 pool 里的位置（0-based）。trace / 调试用。"""
+        return self._cur_idx
+
+    def _rotate_key(self) -> bool:
+        """切到下一个 key 并重建 client。返回是否切成功（池子只剩 1 个 key 返回 False）。"""
+        if len(self._keys) <= 1:
+            return False
+        self._cur_idx = (self._cur_idx + 1) % len(self._keys)
+        self.client = OpenAI(api_key=self._keys[self._cur_idx], base_url=self._base_url)
+        return True
 
     def chat(
         self,
@@ -132,6 +180,33 @@ class OpenAICompatProvider:
         system: str | None = None,
         **kwargs: Any,
     ) -> ChatResponse:
+        """带 key pool 重试的 chat。
+
+        外层 for 最多 len(_keys) 次，每次失败切下一个 key。
+        非可轮转错误（5xx / 400 / parse error / 等）直接抛，不在 pool 维度重试。
+        """
+        last_err: Exception | None = None
+        for _ in range(len(self._keys)):
+            try:
+                return self._chat_once(messages, tools, system, **kwargs)
+            except _ROTATABLE_ERRORS as e:
+                last_err = e
+                if not self._rotate_key():
+                    # 池子里就一个 key，没得切，直接抛
+                    raise
+                continue
+        # 理论上不会走到这（循环里要么 return 要么 raise），保险处理
+        assert last_err is not None
+        raise last_err
+
+    def _chat_once(
+        self,
+        messages: list[Message],
+        tools: list[ToolDef] | None = None,
+        system: str | None = None,
+        **kwargs: Any,
+    ) -> ChatResponse:
+        """单次请求，不做 key 维度重试。"""
         # 1. 拼 OpenAI 风格的 messages 列表
         openai_messages: list[dict[str, Any]] = []
         # system 作为第一条 role=system 的消息

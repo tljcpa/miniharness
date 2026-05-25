@@ -129,6 +129,9 @@ def run_cmd(
     provider_kwargs: dict = {"model": model, "api_key": creds.api_key}
     if creds.base_url is not None:
         provider_kwargs["base_url"] = creds.base_url
+    if creds.extra_api_keys:
+        # 仅 OpenAI 兼容厂商真用得上；make_provider 对 anthropic/mock 会自动忽略
+        provider_kwargs["extra_api_keys"] = creds.extra_api_keys
 
     try:
         prov = make_provider(provider, **provider_kwargs)

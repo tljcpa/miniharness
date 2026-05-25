@@ -90,6 +90,8 @@ def main() -> int:
     provider_kwargs: dict = {"model": model, "api_key": creds.api_key}
     if creds.base_url is not None:
         provider_kwargs["base_url"] = creds.base_url
+    if creds.extra_api_keys:
+        provider_kwargs["extra_api_keys"] = creds.extra_api_keys
 
     try:
         prov = make_provider(args.provider, **provider_kwargs)
